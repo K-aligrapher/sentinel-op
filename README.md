@@ -140,19 +140,45 @@ python -m agent.main                                   # listens on :9093
 python scripts/trigger_alert.py crashloop
 ```
 
-### Approving a proposed fix
+## Approving a proposed fix
 
 `SENTINEL_APPROVAL_MODE` selects how the human decides:
 
-| Mode | How to approve |
-|------|----------------|
-| `callback` (default) | `POST /api/v1/approvals/<incident_id>` with `{"decision":"APPROVED"}` — this is the TrueForge UI callback; the agent also posts an approval card to `TRUEFORGE_URL`. |
-| `file` | `echo APPROVED > logs/approvals/<incident_id>.decision` (or `REJECTED`) |
-| `auto` | unattended — reads `SENTINEL_AUTO_DECISION` (default `APPROVED`) |
+| Mode | How to approve | Allowed in production? |
+|------|----------------|------------------------|
+| `callback` (default) | `POST /api/v1/approvals/<incident_id>` with `{"decision":"APPROVED"}` (the TrueForge UI callback). The agent also posts an approval card to `TRUEFORGE_URL`. | Yes |
+| `file` | `echo APPROVED > logs/approvals/<incident_id>.decision` (or `REJECTED`) | Yes |
+| `auto` | Reads `SENTINEL_AUTO_DECISION` (default `APPROVED`) | **No.** Demo and CI only |
 
-Any mode escalates on `APPROVAL_TIMEOUT_MINUTES`. After an approved fix, if `GITHUB_TOKEN`
-+ `GITHUB_REPO` are set (and `SENTINEL_OPEN_PR != 0`), SENTINEL opens a PR with the RCA
-and `fix_plan`.
+> **`auto` is a test harness, not an approval path.** It exists so the end-to-end
+> suite and disposable demo clusters can run unattended. SENTINEL refuses to start
+> in `auto` mode unless `SENTINEL_ENV=demo`, and the guard is covered by
+> `tests/unit/<test_file>.py::<test_name>`. Every production-facing deployment
+> must use `callback` or `file`, where a human decision is required.
+
+Any mode escalates on `APPROVAL_TIMEOUT_MINUTES`. A timeout never applies the fix.
+After an approved fix, if `GITHUB_TOKEN` and `GITHUB_REPO` are set (and
+`SENTINEL_OPEN_PR != 0`), SENTINEL opens a PR with the RCA and `fix_plan`.
+
+## Safety approach
+
+**Core principle: the agent can propose, but it cannot act on production without
+an explicit human decision.**
+
+| Risk | Control | Where |
+|------|---------|-------|
+| Agent changes production unprompted | Remediation is blocked until an approval decision is returned. Timeout → **escalate**, never apply. | `tools/approval_handler.py`, `tools/escalation.py` |
+| Approval gate bypassed via config | `auto` mode is refused unless `SENTINEL_ENV=demo` | `tools/approval_handler.py` |
+| Untested fix reaches production | Every fix is validated in an isolated Daytona sandbox (create → exec → **always destroy**) before it is shown to a human | `tools/sandbox_executor.py` |
+| Destructive or injected commands | Dangerous shell patterns and non-read-only `kubectl` are blocked | `security/input_sanitizer.py` |
+| Irreversible change, no merge safety net | Fixes ship as a pull request; no auto-merge without approval | `tools/github_pr.py` |
+| Over-privileged cluster access | Minimal-permission ServiceAccount | `deploy/k8s-manifests/rbac.yaml` |
+| Credential leakage | Secrets masked in every log line | `tools/sentinel_logger.py`, `security/secrets.py` |
+| No accountability | Every action recorded in an append-only audit log | `security/audit_logger.py` |
+
+**What this does *not* guarantee:** a sandbox pass is evidence, not proof. The
+human reviewer sees the RCA, the exact patch, the risk score and the sandbox
+result, and is the last line of defense.
 
 ---
 
@@ -178,10 +204,48 @@ docker compose -f deploy/docker-compose.yml up --build
 ## Tests
 
 ```bash
-pytest tests/unit -v                       # offline, no infra
+pytest tests/unit -v                        # offline, no infra
 RUN_INTEGRATION=1 pytest tests/integration  # needs MCP servers / Daytona
 pytest -m e2e tests/e2e                     # full lifecycle
 ```
+
+### Latest results
+
+Run on `<date>` at commit `<short-sha>`.
+
+| Suite | Passed | Failed | Skipped | Needs infra |
+|-------|--------|--------|---------|-------------|
+| Unit | `<n>` | `<n>` | `<n>` | No |
+| Integration | `<n>` | `<n>` | `<n>` | MCP servers, Daytona |
+| E2E (CrashLoopBackOff) | `<n>` | `<n>` | `<n>` | Minikube, Prometheus |
+
+CI: [GitHub Actions runs](https://github.com/K-aligrapher/sentinel-op/actions)
+
+**Safety-critical tests:**
+- Approval timeout escalates and does not apply the fix: `<test path>`
+- `auto` mode is refused outside `SENTINEL_ENV=demo`: `<test path>`
+- Dangerous commands and mutating `kubectl` are rejected: `<test path>`
+- Secrets never appear in log output: `<test path>`
+- Sandbox is destroyed even when execution fails: `<test path>`
+
+### Latest results
+
+Run on `<date>` at commit `<short-sha>`.
+
+| Suite | Passed | Failed | Skipped | Needs infra |
+|-------|--------|--------|---------|-------------|
+| Unit | `<n>` | `<n>` | `<n>` | No |
+| Integration | `<n>` | `<n>` | `<n>` | MCP servers, Daytona |
+| E2E (CrashLoopBackOff) | `<n>` | `<n>` | `<n>` | Minikube, Prometheus |
+
+CI: [GitHub Actions runs](https://github.com/K-aligrapher/sentinel-op/actions)
+
+**Safety-critical tests:**
+- Approval timeout escalates and does not apply the fix: `<test path>`
+- `auto` mode is refused outside `SENTINEL_ENV=demo`: `<test path>`
+- Dangerous commands and mutating `kubectl` are rejected: `<test path>`
+- Secrets never appear in log output: `<test path>`
+- Sandbox is destroyed even when execution fails: `<test path>`
 
 ---
 
@@ -193,8 +257,34 @@ pytest -m e2e tests/e2e                     # full lifecycle
 | High API error rate | `HighAPIErrorRate` | `skills/INC-002-api-errors.md` |
 | DB connection timeout | `DBConnectionTimeout` | `skills/INC-003-db-timeout.md` |
 
-Non-goals for v1.0: cloud K8s, >3 incident types, multi-cluster, real PagerDuty,
-auto-merge without approval. See `SENTINEL_PRD.md` §2 and `docs/technical-debt.md`.
+## Known limitations
+
+SENTINEL is a v1.0 prototype for controlled Kubernetes incident remediation.
+
+**Scope**
+- Three incident types: CrashLoopBackOff, high API error rate, DB connection timeout.
+- Built and tested on local Minikube. Cloud Kubernetes and multi-cluster are not supported.
+- No real PagerDuty integration. Alerts arrive via Alertmanager webhook.
+- No auto-merge. Every fix needs a human to approve and merge.
+
+**Reliability and correctness**
+- The RCA and fix come from LLM reasoning over the available telemetry and can be wrong or incomplete. The approval gate exists because of this.
+- A sandbox pass does not guarantee identical behavior in production, since the sandbox does not reproduce live traffic, data or cluster state.
+- If a subagent fails or times out, the aggregator flags the result as **degraded**, and the RCA is based on less evidence.
+- SENTINEL depends on Groq, the MCP servers, the GitHub API and Daytona. If any is down, investigation or remediation stalls and the incident escalates to a human.
+- `<add: rollback is manual / no post-fix verification loop / etc., whichever is true>`
+
+**Security**
+- Command filtering is pattern-based and not a complete defense against prompt injection through logs or alert text. Adversarial testing is not yet done.
+- `<add any other gap you know of>`
+
+**Planned**
+- More incident types and runbooks
+- Automated rollback and post-fix verification
+- Adversarial and prompt-injection test suite
+- Multi-cluster support and PagerDuty integration
+
+See `SENTINEL_PRD.md` §2 and `docs/technical-debt.md`.
 
 ---
 
@@ -210,8 +300,11 @@ auto-merge without approval. See `SENTINEL_PRD.md` §2 and `docs/technical-debt.
 
 ## Qodo Code Review Evidence
 
-Every substantive change was merged through a pull request reviewed by Qodo before a human merged it — no direct pushes to `main`.
+Every substantive change was merged through a pull request reviewed by Qodo
+before a human merged it. There were no direct pushes to `main`.
 
-- **Representative PR:** [#5 — fix(crashloop): INC-2026-001 memory-limit patch](https://github.com/K-aligrapher/sentinel-op/pull/5) <!-- swap for your strongest merged PR -->
-- **What Qodo surfaced / what we did:** _<one or two sentences — e.g. "Qodo flagged that the approval future could resolve after the fix was already applied; we reordered the apply/verify steps and added a regression test. One High finding on a test fixture was dismissed with a reason in the thread."_>
-- **PR history:** [all pull requests](https://github.com/K-aligrapher/sentinel-op/pulls?q=is%3Apr) — each shows the completed Qodo review, our decisions, and a follow-up review against the final code.
+- **Representative PR:** [#5 — fix(crashloop): INC-2026-001 memory-limit patch](https://github.com/K-aligrapher/sentinel-op/pull/5)
+- **What Qodo found:** `<one concrete finding, e.g. file and issue>`
+- **What we did:** `<fix + regression test, or reason for dismissing it>`
+- **Totals across PRs:** `<n>` findings (`<n>` High), `<n>` fixed, `<n>` dismissed with a recorded reason
+- **PR history:** [all pull requests](https://github.com/K-aligrapher/sentinel-op/pulls?q=is%3Apr)
