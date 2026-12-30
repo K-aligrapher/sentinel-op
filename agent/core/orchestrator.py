@@ -195,18 +195,30 @@ class Orchestrator:
         )
 
         if decision is Decision.APPROVED:
-            applied = await asyncio.to_thread(
-                self._apply_fix, incident_id, inv["rca"], inv["results"]["k8s"], pod, ns
-            )
-            resolved = (
-                await self._verify_resolved(incident_id, incident_type)
-                if applied.get("status") == "OK"
-                else False
-            )
-            pr = await asyncio.to_thread(open_fix_pr, incident_id, incident_type, inv["rca"], applied)
-            mark_resolved(incident_id, inv["rca"]["proposed_fix"], decision.value, resolved)
-            log.info("incident.closed", incident_id=incident_id, resolved=resolved,
-                     applied=applied.get("status"), pr=pr.get("status"))
+            if validate.get("status") != "OK":
+                applied = {
+                    "status": "BLOCKED",
+                    "reason": f"sandbox validation status: {validate.get('status', 'unknown')}",
+                }
+                resolved = False
+                pr = {"status": "SKIPPED", "reason": "sandbox validation did not pass"}
+                escalate(incident_id, applied["reason"], inv["rca"])
+                log.warning("incident.remediation_blocked", incident_id=incident_id,
+                            validation_status=validate.get("status"))
+            else:
+                applied = await asyncio.to_thread(
+                    self._apply_fix, incident_id, inv["rca"], inv["results"]["k8s"], pod, ns
+                )
+                resolved = (
+                    await self._verify_resolved(incident_id, incident_type)
+                    if applied.get("status") == "OK"
+                    else False
+                )
+                pr = await asyncio.to_thread(open_fix_pr, incident_id, incident_type, inv["rca"], applied)
+                log.info("incident.closed", incident_id=incident_id, resolved=resolved,
+                         applied=applied.get("status"), pr=pr.get("status"))
+            fix_applied = applied.get("command", "") if applied.get("status") == "OK" else ""
+            mark_resolved(incident_id, fix_applied, decision.value, resolved)
             outcome = {"decision": decision.value, "applied": applied, "resolved": resolved, "pr": pr}
         else:
             escalate(incident_id, decision.value, inv["rca"])

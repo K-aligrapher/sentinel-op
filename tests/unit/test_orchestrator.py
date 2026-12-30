@@ -52,12 +52,18 @@ async def test_handle_alert_approved_path_persists_decision(monkeypatch):
     monkeypatch.setenv("SENTINEL_AUTO_DECISION", "APPROVED")
     orch = Orchestrator(k8s_url="http://k8s", prom_url="http://prom", gh_token=None,
                         approval_provider=AutoApproveProvider())
+    monkeypatch.setattr(
+        orch, "_apply_fix", lambda *_args: pytest.fail("failed sandbox validation must block apply")
+    )
     out = await orch.handle_alert({"labels": {"alertname": "PodCrashLoopBackOff", "pod": "api-7f4d", "namespace": "prod"}})
     assert out["decision"] == "APPROVED"
+    assert out["applied"]["status"] == "BLOCKED"
+    assert out["pr"]["status"] == "SKIPPED"
     assert out["incident_id"].startswith("INC-")
     row = load_incident(out["incident_id"])
     assert row is not None
     assert row["decision"] == "APPROVED"
+    assert row["fix_applied"] == ""
 
 
 def test_apply_fix_renders_memory_patch(monkeypatch):
