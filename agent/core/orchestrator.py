@@ -5,6 +5,7 @@ import asyncio
 import json
 import os
 import re
+import shlex
 import subprocess
 import time
 import traceback
@@ -100,14 +101,26 @@ def _diagnostic_script(pod: str, ns: str) -> str:
     )
 
 
-def _fix_validation_script(pod: str, ns: str) -> str:
-    """Client-side dry-run of the proposed patch inside the sandbox."""
+def _fix_validation_script(deployment: str, ns: str, fix_plan: dict) -> str:
+    """Dry-run the concrete remediation in the sandbox, or fail if it cannot be validated."""
+    verb = fix_plan.get("verb")
+    target = shlex.quote(deployment)
+    namespace = shlex.quote(ns)
+    if verb == "patch" and isinstance(fix_plan.get("patch"), dict):
+        patch = shlex.quote(json.dumps(fix_plan["patch"], separators=(",", ":")))
+        command = (
+            f"kubectl patch deployment {target} -n {namespace} --type=strategic "
+            f"--dry-run=server -p {patch} -o yaml >/dev/null"
+        )
+    elif verb == "rollout":
+        resource = shlex.quote(f"deployment/{deployment}")
+        command = f"kubectl rollout undo {resource} -n {namespace} --dry-run=server"
+    else:
+        return "echo 'No supported remediation plan to validate' >&2\nexit 1\n"
     return (
         "set -eu\n"
-        f'DEP=$(kubectl get pod "{pod}" -n "{ns}" -o jsonpath=\'{{.metadata.ownerReferences[0].name}}\')\n'
-        f'kubectl patch deployment "$DEP" -n "{ns}" --dry-run=client -o yaml '
-        f'-p \'{{"metadata":{{"annotations":{{"sentinel.validated":"true"}}}}}}\' '
-        '| grep -q "sentinel.validated" && echo "FIX_VALID=true"\n'
+        f"{command}\n"
+        'echo "FIX_VALID=true"\n'
     )
 
 
@@ -165,7 +178,13 @@ class Orchestrator:
         })
 
         diagnose = await asyncio.to_thread(exec_in_sandbox, _diagnostic_script(pod, ns), incident_id, "diagnose")
-        validate = await asyncio.to_thread(exec_in_sandbox, _fix_validation_script(pod, ns), incident_id, "validate_fix")
+        deployment = self._deployment_name(inv["results"]["k8s"], pod, ns)
+        validate = await asyncio.to_thread(
+            exec_in_sandbox,
+            _fix_validation_script(deployment, ns, inv["rca"]["fix_plan"]),
+            incident_id,
+            "validate_fix",
+        )
         log.info("sandbox.summary", incident_id=incident_id,
                  diagnose=diagnose.get("status"), validate_fix=validate.get("status"))
 

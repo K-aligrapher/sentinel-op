@@ -1,11 +1,12 @@
 import types
+import json
 
 import functools
 import httpx
 import pytest
 
 from agent.core import orchestrator as orch_mod
-from agent.core.orchestrator import Orchestrator, classify, investigate
+from agent.core.orchestrator import Orchestrator, _fix_validation_script, classify, investigate
 from agent.subagents.api_inspector import APIResult
 from agent.subagents.db_inspector import DBResult
 from agent.subagents.k8s_inspector import K8sResult
@@ -76,6 +77,16 @@ def test_apply_fix_manual_plan_is_not_executed(monkeypatch):
     orch = Orchestrator(k8s_url="x", prom_url="y", gh_token=None, approval_provider=AutoApproveProvider())
     rca = {"fix_plan": {"kind": "manual", "verb": None, "summary": "page a human"}}
     assert orch._apply_fix("INC-2026-010", rca, {}, "p", "prod")["status"] == "MANUAL"
+
+
+def test_fix_validation_dry_runs_the_proposed_patch():
+    patch = {"spec": {"template": {"spec": {"containers": [{"name": "api"}]}}}}
+
+    script = _fix_validation_script("api", "prod", {"verb": "patch", "patch": patch})
+
+    assert "--dry-run=server" in script
+    assert json.dumps(patch, separators=(",", ":")) in script
+    assert "sentinel.validated" not in script
 
 
 @pytest.mark.parametrize(
