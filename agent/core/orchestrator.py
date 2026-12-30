@@ -283,14 +283,49 @@ class Orchestrator:
             log.error("incident.fatal", error=str(exc), traceback=traceback.format_exc())
 
     async def listen_for_alerts(self, port: int) -> None:
-        """Serve POST /api/v1/alerts (Alertmanager webhook) and GET /healthz until cancelled."""
+        """Serve webhook routes with bounded incident work until the listener is cancelled."""
         from aiohttp import web
+
+        queue_size = int(os.getenv("MAX_PENDING_ALERTS", "100"))
+        worker_count = int(os.getenv("ALERT_WORKERS", "4"))
+        if queue_size <= 0 or worker_count <= 0:
+            raise ValueError("MAX_PENDING_ALERTS and ALERT_WORKERS must be positive integers")
+        queue: asyncio.Queue[dict] = asyncio.Queue(maxsize=queue_size)
+        workers: list[asyncio.Task] = []
+
+        async def _worker() -> None:
+            while True:
+                alert = await queue.get()
+                try:
+                    await self._safe_handle(alert)
+                finally:
+                    queue.task_done()
+
+        async def _start_workers(_: "web.Application") -> None:
+            workers.extend(asyncio.create_task(_worker()) for _ in range(worker_count))
+
+        async def _stop_workers(_: "web.Application") -> None:
+            for worker in workers:
+                worker.cancel()
+            await asyncio.gather(*workers, return_exceptions=True)
 
         async def _alerts(request: "web.Request") -> "web.Response":
             body = await request.json()
-            alerts = body if isinstance(body, list) else body.get("alerts", [body])
+            if isinstance(body, list):
+                alerts = body
+            elif isinstance(body, dict):
+                alerts = body.get("alerts", [body])
+            else:
+                return web.json_response({"error": "expected an alert object or list"}, status=400)
+            if not isinstance(alerts, list) or not all(isinstance(alert, dict) for alert in alerts):
+                return web.json_response({"error": "alerts must be a list of objects"}, status=400)
+            if len(alerts) > queue.maxsize - queue.qsize():
+                return web.json_response(
+                    {"received": 0, "rejected": len(alerts), "error": "alert queue full"},
+                    status=503,
+                )
             for alert in alerts:
-                asyncio.create_task(self._safe_handle(alert))
+                queue.put_nowait(alert)
             return web.json_response({"received": len(alerts)}, status=202)
 
         async def _health(_: "web.Request") -> "web.Response":
@@ -306,6 +341,8 @@ class Orchestrator:
                                      status=200 if matched else 404)
 
         app = web.Application()
+        app.on_startup.append(_start_workers)
+        app.on_cleanup.append(_stop_workers)
         app.add_routes([
             web.post("/api/v1/alerts", _alerts),
             web.post("/api/v1/approvals/{incident_id}", _approve),
