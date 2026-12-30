@@ -111,6 +111,16 @@ def test_diagnostic_script_quotes_alert_identifiers():
     assert is_safe_command(script)
 
 
+def test_fix_validation_quotes_deployment_and_namespace():
+    script = _fix_validation_script(
+        "api; echo injected", "prod namespace", {"verb": "patch", "patch": {"metadata": {}}}
+    )
+
+    assert "'api; echo injected'" in script
+    assert "'prod namespace'" in script
+    assert is_safe_command(script)
+
+
 @pytest.mark.parametrize(
     ("payload", "expected"),
     [
