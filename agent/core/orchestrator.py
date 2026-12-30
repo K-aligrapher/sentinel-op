@@ -272,6 +272,8 @@ class Orchestrator:
         """Return True/False for a valid Prometheus result, or None when verification is unavailable."""
         expr = _VERIFY_EXPR.get(incident_type)
         if not expr:
+            log.warning("verify.unsupported_incident_type", incident_id=incident_id,
+                        incident_type=incident_type)
             return None
         try:
             async with httpx.AsyncClient(timeout=10) as client:
@@ -279,8 +281,16 @@ class Orchestrator:
                 resp.raise_for_status()
             payload = resp.json()
             if payload.get("status") != "success":
+                log.warning("verify.failed", incident_id=incident_id,
+                            error=payload.get("error", "Prometheus query did not succeed"))
                 return None
-            still_firing = bool(payload.get("data", {}).get("result", []))
+            data = payload.get("data")
+            results = data.get("result") if isinstance(data, dict) else None
+            if not isinstance(results, list):
+                log.warning("verify.failed", incident_id=incident_id,
+                            error="Prometheus query returned an invalid result shape")
+                return None
+            still_firing = bool(results)
         except (httpx.HTTPError, ValueError, AttributeError) as exc:
             log.warning("verify.failed", incident_id=incident_id, error=str(exc))
             return None

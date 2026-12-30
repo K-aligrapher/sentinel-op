@@ -132,6 +132,7 @@ def test_fix_validation_quotes_deployment_and_namespace():
     [
         ({"status": "success", "data": {"result": []}}, True),
         ({"status": "success", "data": {"result": [{"metric": {}}]}}, False),
+        ({"status": "success", "data": {}}, None),
         ({"status": "error"}, None),
     ],
 )
