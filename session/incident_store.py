@@ -24,6 +24,10 @@ CREATE TABLE IF NOT EXISTS incidents (
     decision      TEXT,
     resolved      INTEGER DEFAULT 0,
     full_data     TEXT
+);
+CREATE TABLE IF NOT EXISTS incident_sequences (
+    year       INTEGER PRIMARY KEY,
+    last_value INTEGER NOT NULL
 )
 """
 
@@ -51,7 +55,7 @@ def _connect() -> sqlite3.Connection:
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA busy_timeout=30000")
-    conn.execute(_SCHEMA)
+    conn.executescript(_SCHEMA)
     return conn
 
 
@@ -107,10 +111,26 @@ def get_recent(n: int = 10) -> list[dict]:
 
 
 def next_incident_id() -> str:
-    """Generate the next INC-YYYY-NNN id from the current year's row count."""
+    """Atomically reserve the next INC-YYYY-NNN id, including under concurrent alerts."""
     year = datetime.now(timezone.utc).year
+    prefix = f"INC-{year}-"
     with _connect() as conn:
-        count = conn.execute(
-            "SELECT COUNT(*) FROM incidents WHERE created_at LIKE ?", (f"{year}%",)
-        ).fetchone()[0]
-    return f"INC-{year}-{count + 1:03d}"
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute(
+            "SELECT last_value FROM incident_sequences WHERE year=?", (year,)
+        ).fetchone()
+        if row is None:
+            last_value = conn.execute(
+                "SELECT COALESCE(MAX(CAST(SUBSTR(id, ?) AS INTEGER)), 0) "
+                "FROM incidents WHERE id LIKE ?",
+                (len(prefix) + 1, f"{prefix}%"),
+            ).fetchone()[0]
+        else:
+            last_value = row["last_value"]
+        next_value = last_value + 1
+        conn.execute(
+            "INSERT INTO incident_sequences(year, last_value) VALUES (?, ?) "
+            "ON CONFLICT(year) DO UPDATE SET last_value=excluded.last_value",
+            (year, next_value),
+        )
+    return f"{prefix}{next_value:03d}"
