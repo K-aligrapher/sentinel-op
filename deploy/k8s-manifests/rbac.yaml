@@ -49,18 +49,3 @@ subjects:
   - kind: ServiceAccount
     name: sentinel-agent
     namespace: sentinel-system
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRoleBinding
-metadata:
-  name: sentinel-write-approved-binding
-  annotations:
-    sentinel.io/note: "Bind/unbind dynamically around an approved apply; keep unbound at rest."
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: ClusterRole
-  name: sentinel-write-approved
-subjects:
-  - kind: ServiceAccount
-    name: sentinel-agent
-    namespace: sentinel-system
