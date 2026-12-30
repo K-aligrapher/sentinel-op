@@ -89,6 +89,14 @@ def test_fix_validation_dry_runs_the_proposed_patch():
     assert "sentinel.validated" not in script
 
 
+def test_fix_validation_fails_closed_for_unrecognized_plan():
+    script = _fix_validation_script("api", "prod", {"verb": "set"})
+
+    assert "exit 1" in script
+    assert "kubectl" not in script
+    assert "FIX_VALID=true" not in script
+
+
 @pytest.mark.parametrize(
     ("payload", "expected"),
     [
