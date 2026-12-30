@@ -93,11 +93,12 @@ def load_skill(incident_type: str) -> str:
 
 def _diagnostic_script(pod: str, ns: str) -> str:
     """Read-only diagnostic bundle run inside the sandbox."""
+    pod_arg, namespace = shlex.quote(pod), shlex.quote(ns)
     return (
         "set -eu\n"
-        f'kubectl top pod "{pod}" -n "{ns}" --no-headers 2>/dev/null || echo "top unavailable"\n'
-        f'kubectl get pod "{pod}" -n "{ns}" -o jsonpath=\'{{.spec.containers[0].resources}}\'\n'
-        f'kubectl describe pod "{pod}" -n "{ns}" | grep -E "Limits:|Requests:|OOMKilled|Exit Code" || true\n'
+        f"kubectl top pod {pod_arg} -n {namespace} --no-headers 2>/dev/null || echo 'top unavailable'\n"
+        f"kubectl get pod {pod_arg} -n {namespace} -o jsonpath='{{.spec.containers[0].resources}}'\n"
+        f'kubectl describe pod {pod_arg} -n {namespace} | grep -E "Limits:|Requests:|OOMKilled|Exit Code" || true\n'
     )
 
 

@@ -1,17 +1,23 @@
-import types
-import json
-
 import functools
+import json
+import types
 import httpx
 import pytest
 
 from agent.core import orchestrator as orch_mod
-from agent.core.orchestrator import Orchestrator, _fix_validation_script, classify, investigate
+from agent.core.orchestrator import (
+    Orchestrator,
+    _diagnostic_script,
+    _fix_validation_script,
+    classify,
+    investigate,
+)
 from agent.subagents.api_inspector import APIResult
 from agent.subagents.db_inspector import DBResult
 from agent.subagents.k8s_inspector import K8sResult
 from agent.subagents.log_analyzer import LogResult
 from session.incident_store import load_incident
+from security.input_sanitizer import is_safe_command
 from tools.approval_handler import AutoApproveProvider
 
 
@@ -95,6 +101,14 @@ def test_fix_validation_fails_closed_for_unrecognized_plan():
     assert "exit 1" in script
     assert "kubectl" not in script
     assert "FIX_VALID=true" not in script
+
+
+def test_diagnostic_script_quotes_alert_identifiers():
+    script = _diagnostic_script("pod; echo injected", "prod namespace")
+
+    assert "'pod; echo injected'" in script
+    assert "'prod namespace'" in script
+    assert is_safe_command(script)
 
 
 @pytest.mark.parametrize(
