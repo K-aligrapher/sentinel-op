@@ -153,12 +153,15 @@ python scripts/trigger_alert.py crashloop
 > **`auto` is a test harness, not an approval path.** It exists so the end-to-end
 > suite and disposable demo clusters can run unattended. SENTINEL refuses to start
 > in `auto` mode unless `SENTINEL_ENV=demo`, and the guard is covered by
-> `tests/unit/<test_file>.py::<test_name>`. Every production-facing deployment
+> `tests/unit/test_approval_handler.py::test_auto_approval_is_rejected_outside_demo`.
+> Every production-facing deployment
 > must use `callback` or `file`, where a human decision is required.
 
 Any mode escalates on `APPROVAL_TIMEOUT_MINUTES`. A timeout never applies the fix.
 After an approved fix, if `GITHUB_TOKEN` and `GITHUB_REPO` are set (and
-`SENTINEL_OPEN_PR != 0`), SENTINEL opens a PR with the RCA and `fix_plan`.
+`SENTINEL_OPEN_PR != 0`), SENTINEL opens a report-only PR with the RCA and `fix_plan`.
+The proposed change is applied only if sandbox validation succeeds; skipped or failed
+validation blocks application and escalates.
 
 ## Safety approach
 
@@ -167,12 +170,12 @@ an explicit human decision.**
 
 | Risk | Control | Where |
 |------|---------|-------|
-| Agent changes production unprompted | Remediation is blocked until an approval decision is returned. Timeout → **escalate**, never apply. | `tools/approval_handler.py`, `tools/escalation.py` |
+| Agent changes production unprompted | Remediation requires human approval and a successful sandbox validation. Timeout or failed validation → **escalate**, never apply. | `agent/core/orchestrator.py`, `tools/approval_handler.py` |
 | Approval gate bypassed via config | `auto` mode is refused unless `SENTINEL_ENV=demo` | `tools/approval_handler.py` |
-| Untested fix reaches production | Every fix is validated in an isolated Daytona sandbox (create → exec → **always destroy**) before it is shown to a human | `tools/sandbox_executor.py` |
-| Destructive or injected commands | Dangerous shell patterns and non-read-only `kubectl` are blocked | `security/input_sanitizer.py` |
-| Irreversible change, no merge safety net | Fixes ship as a pull request; no auto-merge without approval | `tools/github_pr.py` |
-| Over-privileged cluster access | Minimal-permission ServiceAccount | `deploy/k8s-manifests/rbac.yaml` |
+| Untested fix reaches production | The concrete patch or rollback must pass a Daytona server-side dry-run before approval can result in application | `agent/core/orchestrator.py`, `tools/sandbox_executor.py` |
+| Destructive or injected commands | Dangerous shell patterns and non-read-only `kubectl` invocations are blocked | `security/input_sanitizer.py` |
+| PR mistaken for deployment change | GitHub PRs contain an incident report only; they do not modify application source | `tools/github_pr.py` |
+| Over-privileged cluster access | The write ClusterRole is left unbound by default; operators must explicitly grant write access | `deploy/k8s-manifests/rbac.yaml` |
 | Credential leakage | Secrets masked in every log line | `tools/sentinel_logger.py`, `security/secrets.py` |
 | No accountability | Every action recorded in an append-only audit log | `security/audit_logger.py` |
 
@@ -247,15 +250,14 @@ SENTINEL is a v1.0 prototype for controlled Kubernetes incident remediation.
 - A sandbox pass does not guarantee identical behavior in production, since the sandbox does not reproduce live traffic, data or cluster state.
 - If a subagent fails or times out, the aggregator flags the result as **degraded**, and the RCA is based on less evidence.
 - SENTINEL depends on Groq, the MCP servers, the GitHub API and Daytona. If any is down, investigation or remediation stalls and the incident escalates to a human.
-- `<add: rollback is manual / no post-fix verification loop / etc., whichever is true>`
+- If Prometheus is unavailable after application, resolution is recorded as **unverified**, not resolved.
+- Alert intake is bounded; a full queue rejects the entire submitted batch with HTTP 503 for caller retry.
 
 **Security**
 - Command filtering is pattern-based and not a complete defense against prompt injection through logs or alert text. Adversarial testing is not yet done.
-- `<add any other gap you know of>`
 
 **Planned**
 - More incident types and runbooks
-- Automated rollback and post-fix verification
 - Adversarial and prompt-injection test suite
 - Multi-cluster support and PagerDuty integration
 
@@ -265,21 +267,15 @@ See `SENTINEL_PRD.md` §2 and `docs/technical-debt.md`.
 
 ## Safety guarantees
 
-- All diagnostic / fix code runs in Daytona — **never** on the host or production.
-- Every production change requires **human approval**; timeout → **escalation**, never silent apply.
-- `security/input_sanitizer.py` blocks dangerous shell patterns and non-read-only `kubectl`.
+- Diagnostic and validation scripts run in Daytona. After approval and successful validation, the agent runtime issues the Kubernetes write.
+- Every production change requires **human approval** and a passing sandbox validation; timeout or validation failure → **escalation**, never silent apply.
+- `security/input_sanitizer.py` blocks dangerous shell patterns and non-read-only `kubectl` invocations.
 - Secrets are masked in every log line; `security/audit_logger.py` records every action.
-- K8s access via a minimal-permission ServiceAccount (`deploy/k8s-manifests/rbac.yaml`).
+- The default RBAC manifest leaves the write role unbound (`deploy/k8s-manifests/rbac.yaml`).
 
 ---
 
-## Qodo Code Review Evidence
-
-Every substantive change was merged through a pull request reviewed by Qodo
-before a human merged it. There were no direct pushes to `main`.
+## Review history
 
 - **Representative PR:** [#5 — fix(crashloop): INC-2026-001 memory-limit patch](https://github.com/K-aligrapher/sentinel-op/pull/5)
-- **What Qodo found:** `<one concrete finding, e.g. file and issue>`
-- **What we did:** `<fix + regression test, or reason for dismissing it>`
-- **Totals across PRs:** `<n>` findings (`<n>` High), `<n>` fixed, `<n>` dismissed with a recorded reason
-- **PR history:** [all pull requests](https://github.com/K-aligrapher/sentinel-op/pulls?q=is%3Apr)
+- Historical review discussions are available in the [pull request history](https://github.com/K-aligrapher/sentinel-op/pulls?q=is%3Apr). Aggregate finding totals are not reported here.
