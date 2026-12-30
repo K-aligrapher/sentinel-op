@@ -1,3 +1,6 @@
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
+
 from session.incident_store import (
     get_recent,
     load_incident,
@@ -41,6 +44,20 @@ def test_next_incident_id_increments():
     assert first.endswith("-001")
     save_incident(first, _RESULTS)
     assert next_incident_id().endswith("-002")
+
+
+def test_next_incident_id_is_unique_for_concurrent_alerts():
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        ids = list(pool.map(lambda _: next_incident_id(), range(20)))
+
+    assert len(set(ids)) == 20
+
+
+def test_next_incident_id_uses_highest_existing_id():
+    year = datetime.now(timezone.utc).year
+    save_incident(f"INC-{year}-006", _RESULTS)
+
+    assert next_incident_id() == f"INC-{year}-007"
 
 
 def test_mark_resolved_is_preserved_across_resave():
