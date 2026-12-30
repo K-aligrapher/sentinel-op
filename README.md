@@ -209,43 +209,18 @@ RUN_INTEGRATION=1 pytest tests/integration  # needs MCP servers / Daytona
 pytest -m e2e tests/e2e                     # full lifecycle
 ```
 
-### Latest results
+### CI results
 
-Run on `<date>` at commit `<short-sha>`.
+CI runs the unit suite on Python 3.10–3.13. Per-commit results are available in
+[GitHub Actions](https://github.com/K-aligrapher/sentinel-op/actions); counts are not
+duplicated here because they become stale.
 
-| Suite | Passed | Failed | Skipped | Needs infra |
-|-------|--------|--------|---------|-------------|
-| Unit | `<n>` | `<n>` | `<n>` | No |
-| Integration | `<n>` | `<n>` | `<n>` | MCP servers, Daytona |
-| E2E (CrashLoopBackOff) | `<n>` | `<n>` | `<n>` | Minikube, Prometheus |
-
-CI: [GitHub Actions runs](https://github.com/K-aligrapher/sentinel-op/actions)
-
-**Safety-critical tests:**
-- Approval timeout escalates and does not apply the fix: `<test path>`
-- `auto` mode is refused outside `SENTINEL_ENV=demo`: `<test path>`
-- Dangerous commands and mutating `kubectl` are rejected: `<test path>`
-- Secrets never appear in log output: `<test path>`
-- Sandbox is destroyed even when execution fails: `<test path>`
-
-### Latest results
-
-Run on `<date>` at commit `<short-sha>`.
-
-| Suite | Passed | Failed | Skipped | Needs infra |
-|-------|--------|--------|---------|-------------|
-| Unit | `<n>` | `<n>` | `<n>` | No |
-| Integration | `<n>` | `<n>` | `<n>` | MCP servers, Daytona |
-| E2E (CrashLoopBackOff) | `<n>` | `<n>` | `<n>` | Minikube, Prometheus |
-
-CI: [GitHub Actions runs](https://github.com/K-aligrapher/sentinel-op/actions)
-
-**Safety-critical tests:**
-- Approval timeout escalates and does not apply the fix: `<test path>`
-- `auto` mode is refused outside `SENTINEL_ENV=demo`: `<test path>`
-- Dangerous commands and mutating `kubectl` are rejected: `<test path>`
-- Secrets never appear in log output: `<test path>`
-- Sandbox is destroyed even when execution fails: `<test path>`
+Safety-focused unit tests include:
+- Approval timeout: `tests/unit/test_approval_handler.py::test_timeout_triggers_escalation`
+- Auto-approval environment guard: `tests/unit/test_approval_handler.py::test_auto_approval_is_rejected_outside_demo`
+- Command filtering: `tests/unit/test_input_sanitizer.py`
+- Secret masking: `tests/unit/test_sentinel_logger.py::test_logs_are_json_and_secrets_masked`
+- Sandbox plan validation and verification outcomes: `tests/unit/test_orchestrator.py`
 
 ---
 
