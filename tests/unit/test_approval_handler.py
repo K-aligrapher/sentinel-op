@@ -63,6 +63,15 @@ async def test_file_provider_reads_written_decision(tmp_path, monkeypatch):
 
 def test_get_approval_provider_honours_mode(monkeypatch):
     monkeypatch.setenv("SENTINEL_APPROVAL_MODE", "auto")
+    monkeypatch.setenv("SENTINEL_ENV", "demo")
     assert isinstance(get_approval_provider(), AutoApproveProvider)
     monkeypatch.setenv("SENTINEL_APPROVAL_MODE", "file")
     assert isinstance(get_approval_provider(), FileApprovalProvider)
+
+
+@pytest.mark.parametrize("environment", ["", "production"])
+def test_auto_approval_is_rejected_outside_demo(monkeypatch, environment):
+    monkeypatch.setenv("SENTINEL_APPROVAL_MODE", "auto")
+    monkeypatch.setenv("SENTINEL_ENV", environment)
+    with pytest.raises(ValueError, match="only when SENTINEL_ENV=demo"):
+        get_approval_provider()

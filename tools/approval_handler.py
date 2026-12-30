@@ -150,4 +150,7 @@ _PROVIDERS = {
 
 def get_approval_provider() -> ApprovalProvider:
     """Select a provider from $SENTINEL_APPROVAL_MODE (callback | file | auto); defaults to callback."""
-    return _PROVIDERS.get(os.getenv("SENTINEL_APPROVAL_MODE", "callback").lower(), CallbackApprovalProvider)()
+    mode = os.getenv("SENTINEL_APPROVAL_MODE", "callback").lower()
+    if mode == "auto" and os.getenv("SENTINEL_ENV", "").lower() != "demo":
+        raise ValueError("SENTINEL_APPROVAL_MODE=auto is allowed only when SENTINEL_ENV=demo")
+    return _PROVIDERS.get(mode, CallbackApprovalProvider)()
