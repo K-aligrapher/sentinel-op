@@ -51,3 +51,10 @@ def test_mark_resolved_is_preserved_across_resave():
     assert row["decision"] == "APPROVED"
     assert row["resolved"] == 1
     assert row["fix_applied"] == "memory.limit 768Mi"
+
+
+def test_mark_resolved_preserves_unverified_state():
+    save_incident("INC-2026-003", _RESULTS)
+    mark_resolved("INC-2026-003", "memory.limit 768Mi", "APPROVED", None)
+
+    assert load_incident("INC-2026-003")["resolved"] is None

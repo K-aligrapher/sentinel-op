@@ -178,7 +178,11 @@ class Orchestrator:
             applied = await asyncio.to_thread(
                 self._apply_fix, incident_id, inv["rca"], inv["results"]["k8s"], pod, ns
             )
-            resolved = await self._verify_resolved(incident_id, incident_type)
+            resolved = (
+                await self._verify_resolved(incident_id, incident_type)
+                if applied.get("status") == "OK"
+                else False
+            )
             pr = await asyncio.to_thread(open_fix_pr, incident_id, incident_type, inv["rca"], applied)
             mark_resolved(incident_id, inv["rca"]["proposed_fix"], decision.value, resolved)
             log.info("incident.closed", incident_id=incident_id, resolved=resolved,
@@ -232,18 +236,22 @@ class Orchestrator:
         return {"status": "OK" if out.returncode == 0 else "FAIL", "command": " ".join(cmd),
                 "stdout": out.stdout[-500:], "stderr": out.stderr[-500:]}
 
-    async def _verify_resolved(self, incident_id: str, incident_type: str) -> bool:
-        """Return True when the incident's Prometheus alert expression no longer returns samples."""
+    async def _verify_resolved(self, incident_id: str, incident_type: str) -> bool | None:
+        """Return True/False for a valid Prometheus result, or None when verification is unavailable."""
         expr = _VERIFY_EXPR.get(incident_type)
         if not expr:
-            return False
+            return None
         try:
             async with httpx.AsyncClient(timeout=10) as client:
                 resp = await client.get(f"{self.prom_url.rstrip('/')}/api/v1/query", params={"query": expr})
-            still_firing = bool(resp.json().get("data", {}).get("result", []))
-        except (httpx.HTTPError, ValueError) as exc:
+                resp.raise_for_status()
+            payload = resp.json()
+            if payload.get("status") != "success":
+                return None
+            still_firing = bool(payload.get("data", {}).get("result", []))
+        except (httpx.HTTPError, ValueError, AttributeError) as exc:
             log.warning("verify.failed", incident_id=incident_id, error=str(exc))
-            return False
+            return None
         log.info("verify.alert", incident_id=incident_id, still_firing=still_firing)
         return not still_firing
 

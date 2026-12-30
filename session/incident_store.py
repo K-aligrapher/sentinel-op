@@ -77,12 +77,14 @@ def save_incident(incident_id: str, results: dict) -> None:
     log.info("session.saved", incident_id=incident_id)
 
 
-def mark_resolved(incident_id: str, fix_applied: str, decision: str, resolved: bool) -> None:
-    """Record the human decision and whether the alert cleared after the fix."""
+def mark_resolved(
+    incident_id: str, fix_applied: str, decision: str, resolved: bool | None
+) -> None:
+    """Record the human decision and whether the alert cleared; None means unverified."""
     with _connect() as conn:
         conn.execute(
             "UPDATE incidents SET fix_applied=?, decision=?, resolved=? WHERE id=?",
-            (fix_applied, decision, 1 if resolved else 0, incident_id),
+            (fix_applied, decision, None if resolved is None else int(resolved), incident_id),
         )
     log.info("session.updated", incident_id=incident_id, decision=decision, resolved=resolved)
 

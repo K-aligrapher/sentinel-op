@@ -1,5 +1,7 @@
 import types
 
+import functools
+import httpx
 import pytest
 
 from agent.core import orchestrator as orch_mod
@@ -74,6 +76,34 @@ def test_apply_fix_manual_plan_is_not_executed(monkeypatch):
     orch = Orchestrator(k8s_url="x", prom_url="y", gh_token=None, approval_provider=AutoApproveProvider())
     rca = {"fix_plan": {"kind": "manual", "verb": None, "summary": "page a human"}}
     assert orch._apply_fix("INC-2026-010", rca, {}, "p", "prod")["status"] == "MANUAL"
+
+
+@pytest.mark.parametrize(
+    ("payload", "expected"),
+    [
+        ({"status": "success", "data": {"result": []}}, True),
+        ({"status": "success", "data": {"result": [{"metric": {}}]}}, False),
+        ({"status": "error"}, None),
+    ],
+)
+async def test_verify_resolved_distinguishes_alert_status(monkeypatch, payload, expected):
+    transport = httpx.MockTransport(lambda _request: httpx.Response(200, json=payload))
+    monkeypatch.setattr(orch_mod.httpx, "AsyncClient", functools.partial(
+        httpx.AsyncClient, transport=transport))
+    orch = Orchestrator(k8s_url="x", prom_url="http://prom", gh_token=None,
+                        approval_provider=AutoApproveProvider())
+
+    assert await orch._verify_resolved("INC-2026-011", "crashloop") is expected
+
+
+async def test_verify_resolved_returns_unknown_when_prometheus_unreachable(monkeypatch):
+    transport = httpx.MockTransport(lambda _request: httpx.Response(503))
+    monkeypatch.setattr(orch_mod.httpx, "AsyncClient", functools.partial(
+        httpx.AsyncClient, transport=transport))
+    orch = Orchestrator(k8s_url="x", prom_url="http://prom", gh_token=None,
+                        approval_provider=AutoApproveProvider())
+
+    assert await orch._verify_resolved("INC-2026-012", "crashloop") is None
 
 
 async def test_handle_alert_rejected_still_saves_session(monkeypatch):
