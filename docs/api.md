@@ -36,7 +36,7 @@ stashed and consumed when it does. → `200 {"accepted": true}`.
 | `tools.sandbox_executor` | `exec_in_sandbox(script, incident_id, label) -> dict` | `status` ∈ `OK / FAIL / BLOCKED / SKIPPED / ERROR`; workspace always destroyed |
 | `tools.approval_handler` | `ApprovalProvider.request(*, incident_id, rca, risk_score, sandbox_result) -> Decision` | `APPROVED / REJECTED / ESCALATED`; timeout → escalate. Providers: `CallbackApprovalProvider` (default, HTTP callback + TrueForge card), `FileApprovalProvider`, `AutoApproveProvider` |
 | `tools.approval_handler` | `submit_decision(incident_id, raw) -> bool` | Deliver a callback decision (used by the `/api/v1/approvals` route) |
-| `tools.github_pr` | `open_fix_pr(incident_id, incident_type, rca, applied) -> dict` | Report-only branch + `incidents/<id>.md` note + PR via GitHub REST; does not modify application source; `status` ∈ `OK / SKIPPED / DISABLED / ERROR` |
+| `tools.github_pr` | `open_fix_pr(incident_id, incident_type, rca, applied) -> dict` | Report-only branch + `incidents/<id>.md` note + PR via GitHub REST after approval of a sandbox-validated plan; does not modify application source; `status` ∈ `OK / SKIPPED / DISABLED / ERROR` |
 | `session.incident_store` | `save_incident`, `mark_resolved`, `load_incident`, `get_recent`, `next_incident_id` | SQLite (WAL) persistence; `INC-YYYY-NNN` ids |
 | `session.pattern_matcher` | `find_similar_patterns(...) -> list`, `suggest_from_history(type) -> str \| None` | Returns `[]` / `None`, never raises |
 | `security.input_sanitizer` | `is_safe_command(cmd) -> bool`, `mask_secrets(text) -> str` | Command allowlist + secret redaction |
