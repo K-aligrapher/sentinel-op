@@ -19,6 +19,22 @@ def test_rejects_mutating_kubectl():
     assert is_safe_command("kubectl patch deployment api -n prod -p '{}'") is False
 
 
+def test_rejects_mutating_kubectl_anywhere_in_a_script():
+    assert is_safe_command("set -eu\nkubectl get pods\nkubectl delete pod api") is False
+    assert is_safe_command("echo safe; kubectl delete pod api") is False
+    assert is_safe_command("echo $(kubectl delete pod api)") is False
+
+
+def test_allows_read_only_and_dry_run_kubectl_in_scripts():
+    script = (
+        "set -eu\n"
+        "kubectl get pods -A\n"
+        "kubectl patch deployment api -n prod --dry-run=server -p '{}'\n"
+        "kubectl rollout undo deployment/api -n prod --dry-run=server\n"
+    )
+    assert is_safe_command(script) is True
+
+
 def test_mask_secrets_redacts_tokens_and_bearer_and_kv():
     assert "REDACTED" in mask_secrets("token=abcd1234abcd1234abcd1234abcd1234")
     assert mask_secrets("Authorization: Bearer supersecretvalue") == "Authorization: Bearer REDACTED"
