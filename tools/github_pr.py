@@ -29,9 +29,9 @@ def _headers() -> dict:
 
 
 def _branch_name(incident_id: str, rca: dict) -> str:
-    """e.g. fix/inc-2026-001-memory_limit."""
+    """e.g. incident/inc-2026-001-memory_limit."""
     kind = str(rca.get("fix_plan", {}).get("kind", "fix"))
-    return f"fix/{incident_id.lower()}-{kind}"
+    return f"incident/{incident_id.lower()}-{kind}"
 
 
 def _pr_body(incident_id: str, incident_type: str, rca: dict, applied: dict) -> str:
@@ -39,6 +39,8 @@ def _pr_body(incident_id: str, incident_type: str, rca: dict, applied: dict) -> 
     evidence = "\n".join(f"- {line}" for line in rca.get("evidence", [])) or "- (none)"
     return (
         f"## SENTINEL incident `{incident_id}` — {incident_type}\n\n"
+        "**Scope:** This PR records the incident report only. It does not change application "
+        "source or deploy the proposed remediation.\n\n"
         f"**Root cause:** {rca.get('root_cause', 'Unknown')}\n\n"
         f"**Evidence**\n{evidence}\n\n"
         f"**Proposed fix:** {rca.get('proposed_fix', '')}\n\n"
@@ -74,7 +76,7 @@ def open_fix_pr(incident_id: str, incident_type: str, rca: dict, applied: dict) 
                 "branch": branch,
             }).raise_for_status()
             pr = gh.post("/pulls", json={
-                "title": f"fix({incident_type}): {incident_id} — {rca.get('proposed_fix', '')[:60]}",
+                "title": f"incident({incident_type}): {incident_id} — review remediation report",
                 "head": branch, "base": base,
                 "body": _pr_body(incident_id, incident_type, rca, applied),
             }).raise_for_status().json()

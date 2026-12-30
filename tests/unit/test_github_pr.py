@@ -1,4 +1,5 @@
 import functools
+import json
 
 import httpx
 
@@ -33,6 +34,7 @@ def test_happy_path_creates_branch_note_and_pr(monkeypatch):
     monkeypatch.setenv("GITHUB_REPO", "o/r")
     monkeypatch.setenv("SENTINEL_OPEN_PR", "1")
     seen = []
+    pull_requests = []
 
     def handler(request: httpx.Request) -> httpx.Response:
         seen.append(f"{request.method} {request.url.path}")
@@ -43,6 +45,7 @@ def test_happy_path_creates_branch_note_and_pr(monkeypatch):
         if "/contents/" in request.url.path:
             return httpx.Response(201, json={})
         if request.url.path.endswith("/pulls"):
+            pull_requests.append(json.loads(request.content))
             return httpx.Response(201, json={"html_url": "https://github.com/o/r/pull/42", "number": 42})
         return httpx.Response(500)
 
@@ -52,9 +55,11 @@ def test_happy_path_creates_branch_note_and_pr(monkeypatch):
     )
     result = open_fix_pr("INC-2026-001", "crashloop", _RCA, _APPLIED)
     assert result == {"status": "OK", "pr_url": "https://github.com/o/r/pull/42",
-                      "number": 42, "branch": "fix/inc-2026-001-memory_limit"}
+                      "number": 42, "branch": "incident/inc-2026-001-memory_limit"}
     assert any(s.endswith("/pulls") for s in seen)
     assert any("/contents/incidents/INC-2026-001.md" in s for s in seen)
+    assert pull_requests[0]["title"].startswith("incident(crashloop):")
+    assert "does not change application source" in pull_requests[0]["body"]
 
 
 def test_http_error_is_swallowed(monkeypatch):
